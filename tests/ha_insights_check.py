@@ -48,7 +48,7 @@ async def main():
   c.data=await c._async_update_data()
   c.last_update_success=True
   entity=ThinQEntity(c,EntityDescription(key='main_current_state'),'main_current_state')
-  assert ('mac','02:11:22:33:44:55') in entity.device_info['connections']
+  assert ('mac','02:11:22:33:44:55') in entity.device_info.connections
   registry=MagicMock()
   registry.async_get.return_value=SimpleNamespace(config_entry_id='entry',identifiers={(DOMAIN,'fixture')})
   with patch('custom_components.lg_thinq_extended.services.dr.async_get',return_value=registry),patch.object(hass.config_entries,'async_get_entry',return_value=entry):
