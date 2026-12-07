@@ -986,6 +986,11 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                 next_update,
                 self._attr_native_value,
             )
+            # homeassistant.update_entity calls async_update between timer
+            # fires. Without this cancel each manual update would leave the
+            # pending timer armed and start a second permanent fetch chain.
+            if self._stop_update is not None:
+                self._stop_update()
             self._stop_update = async_track_point_in_time(
                 self.coordinator.hass,
                 self.async_update,
