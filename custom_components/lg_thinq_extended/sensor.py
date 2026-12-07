@@ -1,15 +1,12 @@
 """Support for sensor entities."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 import logging
-import random
 
-from aiohttp import ClientError
 from typing import override
 
-from .client import USAGE_DAILY, USAGE_MONTHLY, DeviceType, ThinQAPIException
+from .client import USAGE_DAILY, USAGE_MONTHLY, DeviceType
 from .client.devices.const import Property as ThinQProperty
 from .client.integration import ActiveMode, ThinQPropertyEx, TimerProperty
 
@@ -28,11 +25,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.util import dt as dt_util
 
 from . import ThinqConfigEntry
 from .coordinator import DeviceDataUpdateCoordinator
+from .energy_usage import EnergyUsageFetcher
 from .entity import ThinQEntity
 from .event import DEVICE_TYPE_EVENT_MAP
 from .monitoring import MonitoringSensor, definitions, energy_definitions
@@ -637,43 +634,32 @@ class ThinQEnergySensorEntityDescription(SensorEntityDescription):
     native_unit_of_measurement = UnitOfEnergy.WATT_HOUR
     suggested_display_precision = 0
     usage_period: str
-    start_date_fn: Callable[[datetime], datetime]
-    end_date_fn: Callable[[datetime], datetime]
-    update_interval: timedelta = timedelta(days=1)
     reset_at_midnight: bool = False
 
 
+# The key names the period; energy_usage.period_span maps it to LG's request.
 ENERGY_USAGE_SENSORS: tuple[ThinQEnergySensorEntityDescription, ...] = (
     ThinQEnergySensorEntityDescription(
         key="today",
         translation_key="energy_usage_today",
         usage_period=USAGE_DAILY,
-        start_date_fn=lambda today: today,
-        end_date_fn=lambda today: today,
-        update_interval=timedelta(hours=1),
         reset_at_midnight=True,
     ),
     ThinQEnergySensorEntityDescription(
         key="yesterday",
         translation_key="energy_usage_yesterday",
         usage_period=USAGE_DAILY,
-        start_date_fn=lambda today: today - timedelta(days=1),
-        end_date_fn=lambda today: today - timedelta(days=1),
     ),
     ThinQEnergySensorEntityDescription(
         key="this_month",
         translation_key="energy_usage_this_month",
         usage_period=USAGE_MONTHLY,
-        start_date_fn=lambda today: today,
-        end_date_fn=lambda today: today,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
     ThinQEnergySensorEntityDescription(
         key="last_month",
         translation_key="energy_usage_last_month",
         usage_period=USAGE_MONTHLY,
-        start_date_fn=lambda today: today.replace(day=1) - timedelta(days=1),
-        end_date_fn=lambda today: today.replace(day=1) - timedelta(days=1),
     ),
 )
 _LOGGER = logging.getLogger(__name__)
@@ -741,22 +727,25 @@ async def async_setup_entry(
                     )
                 )
 
-        for energy_description in ENERGY_USAGE_SENSORS:
+        for energy_property_id in coordinator.api.get_active_idx(
+            (
+                ThinQPropertyEx.ENERGY_USAGE
+                if coordinator.sub_id is None
+                else f"{ThinQPropertyEx.ENERGY_USAGE}_{coordinator.sub_id}"
+            ),
+            ActiveMode.READ_ONLY,
+        ):
+            # The four period sensors of one property share one fetch schedule.
+            fetcher = EnergyUsageFetcher(coordinator, energy_property_id)
             entities.extend(
                 ThinQEnergySensorEntity(
                     coordinator=coordinator,
                     entity_description=energy_description,
                     property_id=energy_property_id,
                     postfix_id=energy_description.key,
+                    fetcher=fetcher,
                 )
-                for energy_property_id in coordinator.api.get_active_idx(
-                    (
-                        ThinQPropertyEx.ENERGY_USAGE
-                        if coordinator.sub_id is None
-                        else f"{ThinQPropertyEx.ENERGY_USAGE}_{coordinator.sub_id}"
-                    ),
-                    ActiveMode.READ_ONLY,
-                )
+                for energy_description in ENERGY_USAGE_SENSORS
             )
     if entities:
         async_add_entities(entities)
@@ -883,32 +872,26 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
     """Represent a ThinQ energy sensor platform."""
 
     entity_description: ThinQEnergySensorEntityDescription
-    _stop_update: Callable[[], None] | None = None
-    _last_fetch_date: date | None = None
+
+    def __init__(
+        self,
+        coordinator: DeviceDataUpdateCoordinator,
+        entity_description: ThinQEnergySensorEntityDescription,
+        property_id: str,
+        postfix_id: str,
+        fetcher: EnergyUsageFetcher,
+    ) -> None:
+        """Initialize an energy sensor that reads its period from a shared fetcher."""
+        super().__init__(coordinator, entity_description, property_id, postfix_id)
+        self._fetcher = fetcher
 
     @override
     async def async_added_to_hass(self) -> None:
         """Handle added to Hass."""
         await super().async_added_to_hass()
-        if self.coordinator.update_energy_at_time_of_day is None:
-            # Random time between 01:00:00 and 05:59:00
-            self.coordinator.update_energy_at_time_of_day = time(
-                hour=random.randint(1, 5), minute=random.randint(0, 59)
-            )
-            _LOGGER.debug(
-                "[%s] Set energy update time: %s",
-                self.coordinator.device_name,
-                self.coordinator.update_energy_at_time_of_day,
-            )
-
-        await self._async_update_and_schedule()
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Run when entity will be removed from hass."""
-        if self._stop_update is not None:
-            self._stop_update()
-        return await super().async_will_remove_from_hass()
+        # The first listener starts the property's schedule and the last one,
+        # removed with its entity, stops it.
+        self.async_on_remove(self._fetcher.async_add_listener(self.async_write_ha_state))
 
     @property
     @override
@@ -919,83 +902,34 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
 
     @property
     def energy_key(self):
-        return self.property_id + "_" + self.entity_description.key
+        return self._fetcher.status_key(self.entity_description.key)
 
     @property
     def extra_state_attributes(self):
         return dict(self.coordinator.monitoring.energy.get(self.energy_key, {}))
 
+    @property
     @override
-    async def async_update(self, now: datetime | None = None) -> None:
-        """Update the state of the sensor."""
-        await self._async_update_and_schedule()
-        self.async_write_ha_state()
+    def native_value(self) -> float | None:
+        """Return the last good value for this period."""
+        return self._fetcher.values.get(self.entity_description.key)
 
-    async def _async_update_and_schedule(self) -> None:
-        """Update the state of the sensor."""
-        local_now = dt_util.now()
-        next_update = local_now + self.entity_description.update_interval
-        if (
-            self.coordinator.update_energy_at_time_of_day is not None
-            and self.entity_description.update_interval >= timedelta(days=1)
-        ):
-            # For daily sensors: align to a consistent time of day to avoid
-            # clock drift and reduce the chance of multiple sensors fetching
-            # simultaneously across restarts.
-            next_update = datetime.combine(
-                next_update.date(),
-                self.coordinator.update_energy_at_time_of_day,
-                next_update.tzinfo,
-            )
-        start_date = (self.entity_description.start_date_fn(local_now)).date()
-        end_date = (self.entity_description.end_date_fn(local_now)).date()
-        try:
-            self._attr_native_value = await self.coordinator.api.async_get_energy_usage(
-                energy_property=self.property_id,
-                period=self.entity_description.usage_period,
-                start_date=start_date,
-                end_date=end_date,
-                detail=False,
-            )
-            if self._attr_native_value is None:
-                raise ValueError("No energy data returned")
-            self.coordinator.monitoring.energy_result(self.energy_key, value=self._attr_native_value)
-            if (
-                self.entity_description.reset_at_midnight
-                and start_date != self._last_fetch_date
-            ):
-                self._attr_last_reset = datetime.combine(
-                    start_date, time.min, local_now.tzinfo
-                )
-                self._last_fetch_date = start_date
-        except (ThinQAPIException, ClientError, TimeoutError, ValueError) as exc:
-            self.coordinator.monitoring.energy_result(
-                self.energy_key, error=str(getattr(exc, "code", type(exc).__name__))
-            )
-            _LOGGER.warning(
-                "[%s:%s] Failed to fetch energy usage data. reason=%s",
-                self.coordinator.device_name,
-                self.entity_description.key,
-                exc,
-            )
-        finally:
-            _LOGGER.debug(
-                "[%s:%s] async_update_and_schedule next_update: %s, native_value: %s",
-                self.coordinator.device_name,
-                self.entity_description.key,
-                next_update,
-                self._attr_native_value,
-            )
-            # homeassistant.update_entity calls async_update between timer
-            # fires. Without this cancel each manual update would leave the
-            # pending timer armed and start a second permanent fetch chain.
-            if self._stop_update is not None:
-                self._stop_update()
-            self._stop_update = async_track_point_in_time(
-                self.coordinator.hass,
-                self.async_update,
-                next_update,
-            )
+    @property
+    @override
+    def last_reset(self) -> datetime | None:
+        """Return local midnight of the day the today value covers."""
+        if not self.entity_description.reset_at_midnight:
+            return None
+        day = self._fetcher.dates.get(self.entity_description.key)
+        return None if day is None else dt_util.start_of_local_day(day)
+
+    @override
+    async def async_update(self) -> None:
+        """Refresh this period now, for the homeassistant.update_entity action.
+
+        The fetcher owns the timers, so a manual update adds no fetch chain.
+        """
+        await self._fetcher.async_request(self.entity_description.key)
 
 
 class ThinQEnumTempSensorEntity(ThinQEntity, SensorEntity):

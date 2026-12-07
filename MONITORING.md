@@ -25,6 +25,7 @@ These additions build on the direct client in PR11. Existing entity unique IDs a
 - NORMAL/AUTO is profile metadata, not detergent quantity. Refrigerator/oven temperature targets remain targets, not measured temperatures.
 - An old report alone does not prove the appliance is offline. The connection indicator describes the shared LG MQTT connection, not appliance Wi-Fi connectivity.
 - Fetch age describes successful retrieval, not the age of LG's underlying aggregated energy measurement. In particular, error 1212 does not produce a false zero or a fresh reading.
+- The four period sensors of one energy property share two requests: a DAILY request for yesterday and today every hour, and a MONTHLY request for last month and this month once a day at the device's random minute between 01:00 and 05:59. The first pair runs within 60 seconds of a start or reload. Rows are matched to sensors by `usedDate`; a day or month with no row reports fetch status `no_record` and is unavailable, never zero. If LG's rows carry no `usedDate` (deployed responses are not captured yet), that property falls back to one request per period on the previous schedule. The `homeassistant.update_entity` action refreshes a sensor's request without adding a timer.
 - Metrics update locally every 30 seconds. This creates no additional cloud requests and does not re-fire appliance event entities. Local history retains 35 daily buckets.
 
 ## Scope
