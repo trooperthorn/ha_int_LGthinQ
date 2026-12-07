@@ -55,7 +55,6 @@ class ThinQMQTT:
 
     def _connection_changed(self, connected):
         """Called on HA's event loop by the MQTT transport."""
-        from homeassistant.util import dt as dt_util
         for coordinator in self.coordinators.values():
             monitor = coordinator.monitoring
             previous = monitor.mqtt_connected
@@ -132,9 +131,10 @@ class ThinQMQTT:
         ]
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            self.subscription_status = "subscription_request_failed" if self._get_failed_device_count(results) else "subscribed"
+            count = self._get_failed_device_count(results)
+            self.subscription_status = "subscription_request_failed" if count else "subscribed"
             self.subscription_checked = dt_util.now()
-            if (count := self._get_failed_device_count(results)) > 0:
+            if count:
                 _LOGGER.error("Failed to refresh subscription on %s devices", count)
 
     async def async_start_subscribes(self) -> None:
@@ -160,9 +160,10 @@ class ThinQMQTT:
         tasks.append(self.hass.async_create_task(self.thinq_api.async_post_push_devices_subscribe()))
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
-            self.subscription_status = "subscription_request_failed" if self._get_failed_device_count(results) else "subscribed"
+            count = self._get_failed_device_count(results)
+            self.subscription_status = "subscription_request_failed" if count else "subscribed"
             self.subscription_checked = dt_util.now()
-            if (count := self._get_failed_device_count(results)) > 0:
+            if count:
                 _LOGGER.error("Failed to start subscription on %s devices", count)
 
         await self.client.async_connect_mqtt()

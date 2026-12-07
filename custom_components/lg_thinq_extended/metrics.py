@@ -42,11 +42,14 @@ class Observations:
         return self.saved["values"]
 
     def add(self, day, key, amount):
-        bucket = self.saved["days"].setdefault(day, {})
+        days = self.saved["days"]
+        if day not in days:
+            days[day] = {}
+            # A bounded observation history, not unlimited recorder data.
+            for old in sorted(days)[:-35]:
+                del days[old]
+        bucket = days[day]
         bucket[key] = bucket.get(key, 0) + amount
-        # A bounded observation history, not unlimited recorder data.
-        for old in sorted(self.saved["days"])[:-35]:
-            del self.saved["days"][old]
 
     def total(self, now, key, days=1):
         return sum(self.saved["days"].get((now.date()-timedelta(days=i)).isoformat(), {}).get(key, 0)
@@ -60,6 +63,8 @@ class Observations:
         self.connected = False
 
     def advance(self, now):
+        """Accumulate stage seconds; return True when any counter changed."""
+        changed = False
         if self.last_tick and self.connected:
             cursor = self.last_tick
             while cursor < now:
@@ -75,10 +80,12 @@ class Observations:
                         prefix, stage = key.removesuffix("door_state"), "door_open"
                     elif key == "express_mode" and value in (True, "true"):
                         prefix, stage = "", "express"
-                    if stage:
+                    if stage and seconds:
                         self.add(cursor.date().isoformat(), prefix+stage+"_seconds", seconds)
+                        changed = True
                 cursor = end
         self.last_tick = now
+        return changed
 
     def observe(self, data, now):
         self.advance(now)
