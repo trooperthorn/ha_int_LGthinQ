@@ -17,7 +17,7 @@ The owner's supplied export is stored as `docs/lg-openapi.json`; its SHA-256 is 
 
 Event subscriptions explicitly allow 1–24 hours. Requests now use 24 hours and renew every 12 hours, replacing the SDK's 4464-hour request and daily renewal. The export has inconsistent client-body nesting and places energy query parameters inside a path string. The existing accepted top-level client payload shape is retained, and energy query values are encoded through aiohttp parameters. The existing `property` energy selector remains for compatibility although the export omits its declaration.
 
-Invalid credentials stop later requests through the same client. HTTP 429 / LG 1306 / LG 1314 activate a bounded cooldown. No control request is automatically retried, including after timeout. Errors preserve LG codes without retaining authorization headers or raw server messages. Redirects are disabled so PATs cannot be forwarded to a different host.
+Invalid credentials stop later requests through the same client. HTTP 429 / LG 1306 / LG 1314 activate a bounded cooldown: the Retry-After value when LG sends one, otherwise 5 minutes, doubling while LG keeps answering with a rate limit, up to an hour. A successful response resets it. LG publishes no numeric limits; an hourly count is reported by users but unverified. No control request is automatically retried, including after timeout. Errors preserve LG codes without retaining authorization headers or raw server messages. Redirects are disabled so PATs cannot be forwarded to a different host.
 
 ## Verification and rollout
 
