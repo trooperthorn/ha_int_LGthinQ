@@ -248,6 +248,11 @@ class MonitoringEntity(CoordinatorEntity):
         await super().async_added_to_hass()
         self.async_on_remove(self.coordinator.monitoring.listen(self._handle_monitoring_update))
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id):
+        """Apply an entity_id change in place; the monitoring listener is not keyed on it."""
+        super().async_entity_id_changed(old_entity_id)
+
     def _current(self):
         return (self.available, self.metric.read(), self.extra_state_attributes)
 

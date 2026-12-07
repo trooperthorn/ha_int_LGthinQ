@@ -23,7 +23,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -892,6 +892,12 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
         # The first listener starts the property's schedule and the last one,
         # removed with its entity, stops it.
         self.async_on_remove(self._fetcher.async_add_listener(self.async_write_ha_state))
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Apply an entity_id change in place; the fetcher listener is not keyed on it."""
+        super().async_entity_id_changed(old_entity_id)
 
     @property
     @override

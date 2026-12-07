@@ -1,10 +1,16 @@
 {
   "domain": "lg_thinq_extended",
   "name": "LG ThinQ Extended",
+  "categories": [
+    "appliances_cleaning"
+  ],
   "codeowners": [
     "@trooperthorn"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/trooperthorn/ha_int_LGthinQ",
   "integration_type": "hub",
   "iot_class": "cloud_push",
@@ -13,7 +19,7 @@
     "custom_components.lg_thinq_extended.client"
   ],
   "requirements": [
-    "paho-mqtt==2.1.0"
+    "paho-mqtt>=2.1.0,<3"
   ],
   "version": "2026.12.06.1"
 }
