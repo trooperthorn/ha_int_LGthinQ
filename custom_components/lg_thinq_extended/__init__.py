@@ -127,11 +127,16 @@ async def async_setup_coordinators(
 
 async def async_cleanup_device_registry(hass, entry, thinq_api) -> None:
     """Remove only this entry's devices confirmed absent from LG inventory."""
-    try:
-        inventory = parse_device_inventory(await thinq_api.async_get_device_list())
-    except (ThinQAPIException, ClientError, TimeoutError, ValueError):
-        _LOGGER.debug("Deferring registry cleanup until LG inventory can be confirmed")
-        return
+    # Setup fetched GET /devices moments ago to build the bridges, and
+    # ThinQGuardedApi kept that snapshot only if it parsed as complete. Reuse it
+    # instead of asking LG for the same list twice on every start and reload.
+    inventory = getattr(thinq_api, "inventory", None)
+    if inventory is None:
+        try:
+            inventory = parse_device_inventory(await thinq_api.async_get_device_list())
+        except (ThinQAPIException, ClientError, TimeoutError, ValueError):
+            _LOGGER.debug("Deferring registry cleanup until LG inventory can be confirmed")
+            return
     if inventory is None:
         return
     registry = dr.async_get(hass)
