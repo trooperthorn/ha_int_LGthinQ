@@ -100,6 +100,12 @@ class ThinQEntity(CoordinatorEntity[DeviceDataUpdateCoordinator]):
         await super().async_added_to_hass()
         self._handle_coordinator_update()
 
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Apply an entity_id change in place; nothing here is keyed on it."""
+        super().async_entity_id_changed(old_entity_id)
+
     async def async_require_oven_remote_ready(self) -> None:
         """Refresh oven state and reject controls after remote start is disabled."""
         try:

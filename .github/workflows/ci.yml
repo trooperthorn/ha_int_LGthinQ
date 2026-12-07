@@ -31,7 +31,22 @@ jobs:
               text = path.read_text(encoding='utf-8-sig')
               assert 'from thinqconnect' not in text and 'import thinqconnect' not in text
               assert 'from OpenSSL' not in text
-          json.loads((root / 'strings.json').read_text(encoding='utf-8'))
+          # translations/en.json is strings.json with every [%key:...%] reference
+          # resolved, because Home Assistant loads only translations/ for a custom
+          # integration. Same keys; literal strings identical; no references left.
+          strings = json.loads((root / 'strings.json').read_text(encoding='utf-8'))
+          english = json.loads((root / 'translations' / 'en.json').read_text(encoding='utf-8'))
+          def leaves(node, path=()):
+              for key, value in node.items():
+                  if isinstance(value, dict):
+                      yield from leaves(value, path + (key,))
+                  else:
+                      yield path + (key,), value
+          source, resolved = dict(leaves(strings)), dict(leaves(english))
+          assert source.keys() == resolved.keys(), set(source) ^ set(resolved)
+          for key, value in source.items():
+              assert '[%key:' not in resolved[key], key
+              assert '[%key:' in value or resolved[key] == value, key
           json.loads((root / 'icons.json').read_text(encoding='utf-8'))
           PY
 
@@ -70,3 +85,6 @@ jobs:
 
       - name: Validate scheduled monitoring and MQTT location reports
         run: python tests/ha_runtime_check.py
+
+      - name: Validate that entity_id changes apply in place
+        run: python tests/ha_entity_lifecycle_check.py
