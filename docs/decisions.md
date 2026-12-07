@@ -38,3 +38,26 @@ Rejected: treating every `ClientError` as unreachable, because a payload or prot
 can come from an answer; those still reach core unhandled, as before. Rejected: walking the
 whole exception chain for an `ssl.SSLError`, which would keep a dropped connection at error
 level.
+
+## 2026-12-07, the HACS action ignores `brands` and `topics`
+
+The repository had no HACS action and no hassfest run. `.github/workflows/validate.yml` adds
+both, because the Marketplace catalog asks for the HACS action to pass without any ignored
+check, and for hassfest to pass (contributors docs, `marketplace/guides/catalog.md`).
+
+Two of the HACS checks cannot pass from a code change, so they are ignored until the owner
+fixes them:
+
+- `brands` passes with `custom_components/lg_thinq_extended/brand/icon.png`, 256 by 256
+  pixels, or with images for the domain in `home-assistant/brands`. Neither exists, and the
+  icon is artwork for the owner to supply. Custom integrations must not use Home Assistant
+  branded images (contributors docs, `core/integrations/brands.md`).
+- `topics` passes once the GitHub repository has topics, a repository setting.
+
+Remove each ignore once its fix lands. A missing icon does not stop an install: the checks
+the Marketplace runs before an install have no brand check (`marketplace/reference/validation.md`,
+"What the Marketplace checks").
+
+Rejected: drawing a placeholder icon, which the Marketplace would show as the face of the
+integration; and leaving the HACS action out, which would leave the manifest's
+`categories` unchecked by it.
