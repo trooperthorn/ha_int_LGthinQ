@@ -46,6 +46,26 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ThinQAPIException): await self.api.async_get_device_profile('one')
         self.assertEqual(self.session.request.await_count,1)
 
+    async def test_401_rate_limit_code_cools_down_without_latching_auth(self):
+        self.response.status=401
+        self.response.body=json.dumps({'error':{'code':'1306','message':'quota'}})
+        with self.assertRaises(ThinQAPIException) as caught: await self.api.async_get_device_list()
+        self.assertEqual(caught.exception.code,'1306')
+        self.assertFalse(self.api._auth_failed)
+        with self.assertRaises(ThinQAPIException) as caught: await self.api.async_get_device_status('one')
+        self.assertEqual(caught.exception.code,'1306')
+        self.assertEqual(self.session.request.await_count,1)
+
+    async def test_401_terms_code_is_reported_and_not_latched(self):
+        self.response.status=401
+        self.response.body=json.dumps({'error':{'code':'1304','message':'terms'}})
+        with self.assertRaises(ThinQAPIException) as caught: await self.api.async_get_device_list()
+        self.assertEqual(caught.exception.code,'1304')
+        self.assertFalse(self.api._auth_failed)
+        # Once terms are accepted the same client works again without a reload.
+        self.response.status=200; self.response.body=json.dumps({'response':[]})
+        self.assertEqual(await self.api.async_get_device_list(),[])
+
     async def test_rate_limit_prevents_next_call_without_retrying_post(self):
         self.response.status=429;self.response.headers={'Retry-After':'120'}
         with self.assertRaises(ThinQAPIException): await self.api.async_post_device_control('one',{'operation':{}})

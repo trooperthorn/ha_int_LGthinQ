@@ -31,6 +31,21 @@ The source is under `custom_components/lg_thinq_extended`. The copied upstream c
 
 For a supervised appliance command trial, use the [live control POST checklist](CONTROL_TEST.md). Installation and diagnostics do not send control POSTs.
 
+## Changing the token, country, or accepting new LG terms
+
+The entry keeps its devices, entities and history through both of these flows; only the token, country and the hash used as the entry's unique ID change. The MQTT client ID is kept so LG still sees one client registration.
+
+- **Reauthenticate** starts on its own when LG rejects the token (codes 1103, 1218, 1302) or reports unaccepted service terms (1304). If the LG ThinQ app shows new terms, accept them there, then submit the form empty to retry the saved token. If LG still refuses it, create a new [Personal Access Token](https://connect-pat.lgthinq.com) with the same LG account and enter that.
+- **Reconfigure**, from the entry's menu under Settings > Devices & services, changes the token or country at any time. Leave the token empty to keep the saved one.
+
+Both flows check the new token against the appliances already registered to the entry and refuse a token that reaches none of them, because a token for a different LG account would orphan every entity. Add a second account as a separate entry instead.
+
+## When appliances show as unavailable
+
+`NOT_CONNECTED_DEVICE (1222)` means LG's cloud has no session with the appliance, so it cannot report state; the integration marks it unavailable and logs one info line. Many washers, dryers and ovens leave LG's cloud when switched off, so for them this is routine. For refrigerators, kimchi refrigerators and wine cellars, which should stay online, the integration also raises a repair issue. It clears when the appliance reports again, and that first report triggers a full state fetch so every entity recovers.
+
+If several appliances drop at the same time, check DNS filtering on the network they use. Host lists that block LG names under `lgthinq.com` (the StevenBlack hosts list includes `aic-common.lgthinq.com` and `common.iot.aic.lgthinq.com`) can cut appliances off from LG's cloud while Home Assistant's own API calls keep working. Allow those names in the filter, then power-cycle the appliance or wait for it to reconnect.
+
 
 ## Home Assistant insights and scripting (0.3.0)
 

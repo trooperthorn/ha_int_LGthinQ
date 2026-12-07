@@ -141,9 +141,6 @@ class ThinQApi:
         # No automatic retries: a timed-out control may have reached the appliance.
         async with await self._async_fetch(method, url, headers=headers,
                                           timeout=timeout, allow_redirects=False, **kwargs) as response:
-            if response.status == 401:
-                self._auth_failed = True
-                raise ThinQAPIException("1103", "LG credentials rejected", {})
             try:
                 payload = json.loads(await response.text())
             except (ValueError, UnicodeError):
@@ -154,6 +151,12 @@ class ThinQApi:
             if not isinstance(error, dict):
                 error = {}
             code = str(error.get("code", response.status))
+            # Read LG's code even on HTTP 401. If LG sends a rate limit (1306) or
+            # unaccepted terms (1304) with a 401, calling it a bad token would latch
+            # the client and ask for a new token for the wrong reason. A 401 with no
+            # LG code is still taken to mean a rejected token.
+            if response.status == 401 and "code" not in error:
+                code = "1103"
             if response.status == 429 or code in {"1306", "1314"}:
                 try:
                     cooldown = float(response.headers.get("Retry-After", "60"))

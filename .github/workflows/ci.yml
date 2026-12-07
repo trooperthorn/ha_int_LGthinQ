@@ -26,12 +26,15 @@ jobs:
           from pathlib import Path
           root = Path('custom_components/lg_thinq_extended')
           manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
-          assert manifest['requirements'] == ['paho-mqtt==2.1.0']
+          # A range, not a pin: core constrains paho-mqtt, so an exact pin that
+          # differs from core's makes setup fail with missing requirements.
+          assert manifest['requirements'] == ['paho-mqtt>=2.1.0,<3']
           for path in root.rglob('*.py'):
               text = path.read_text(encoding='utf-8-sig')
               assert 'from thinqconnect' not in text and 'import thinqconnect' not in text
               assert 'from OpenSSL' not in text
           json.loads((root / 'strings.json').read_text(encoding='utf-8'))
+          json.loads((root / 'translations/en.json').read_text(encoding='utf-8'))
           json.loads((root / 'icons.json').read_text(encoding='utf-8'))
           PY
 
@@ -43,7 +46,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - run: python -m pip install homeassistant==2026.12.0 paho-mqtt==2.1.0
+      # The harness pins homeassistant and paho-mqtt to the same release.
+      - run: python -m pip install pytest-homeassistant==2026.12.0
       - name: Import every integration platform against Home Assistant
         run: |
           python - <<'PY'
@@ -61,3 +65,9 @@ jobs:
 
       - name: Validate scheduled monitoring and MQTT location reports
         run: python tests/ha_runtime_check.py
+
+      - name: Check translations/en.json matches strings.json
+        run: python tools/build_translations.py --check
+
+      - name: Config flows and offline handling on the Home Assistant harness
+        run: python -m pytest

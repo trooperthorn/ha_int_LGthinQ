@@ -13,7 +13,7 @@
     "custom_components.lg_thinq_extended.client"
   ],
   "requirements": [
-    "paho-mqtt==2.1.0"
+    "paho-mqtt>=2.1.0,<3"
   ],
   "version": "2026.12.06.1"
 }

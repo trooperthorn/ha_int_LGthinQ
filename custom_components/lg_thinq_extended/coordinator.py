@@ -5,16 +5,24 @@ from datetime import time
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from .client import ThinQAPIException
+from aiohttp import ClientError
+from .client import DeviceType, ThinQAPIErrorCodes, ThinQAPIException
 from .client.integration import HABridge
 
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 if TYPE_CHECKING:
     from . import ThinqConfigEntry
 
+from .api import AUTH_ERROR_CODES, auth_failure_key
 from .const import DOMAIN, REVERSE_DEVICE_UNIT_TO_HA
 from .diagnostic_redaction import device_ref
 from .monitoring import Monitoring
@@ -22,6 +30,16 @@ from .insights import Insights
 from .insight_helpers import merge_report
 
 _LOGGER = logging.getLogger(__name__)
+
+# Appliances that stay powered and online. Many washers, dryers and ovens leave
+# LG's cloud when switched off or idle (the behavior varies by model), so
+# NOT_CONNECTED_DEVICE is routine for them. For these types it usually means the
+# appliance lost Wi-Fi or the network is blocking LG hostnames.
+ALWAYS_ONLINE_DEVICE_TYPES = frozenset({
+    DeviceType.REFRIGERATOR,
+    DeviceType.KIMCHI_REFRIGERATOR,
+    DeviceType.WINE_CELLAR,
+})
 
 
 class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -106,11 +124,63 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Request to the server to update the status from full response data."""
         try:
             data = await self.api.fetch_data()
-            self.monitoring.observe(data, "fetch")
-            self.insights.observe(getattr(self.api.device.thinq_api, "states", {}).get(self.device_id))
-            return data
         except ThinQAPIException as e:
+            if e.code in AUTH_ERROR_CODES:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key=auth_failure_key(e.code),
+                ) from e
+            if e.code == ThinQAPIErrorCodes.NOT_CONNECTED_DEVICE:
+                # LG's cloud has no session with the appliance. The coordinator
+                # logs this once at info level; the repair issue below is what
+                # surfaces it for appliances that should never be offline.
+                self._async_update_offline_issue(offline=True)
+                raise UpdateFailedUnreachable(e) from e
             raise UpdateFailed(e) from e
+        except (ClientError, TimeoutError) as e:
+            raise UpdateFailedUnreachable(
+                f"LG ThinQ cloud unreachable: {type(e).__name__}"
+            ) from e
+        self._async_update_offline_issue(offline=False)
+        self.monitoring.observe(data, "fetch")
+        self.insights.observe(getattr(self.api.device.thinq_api, "states", {}).get(self.device_id))
+        return data
+
+    @callback
+    def _async_update_offline_issue(self, *, offline: bool) -> None:
+        """Raise or clear a repair issue when an always-online appliance drops off LG."""
+        if self.api.device.device_type not in ALWAYS_ONLINE_DEVICE_TYPES:
+            return
+        issue_id = f"appliance_offline_{device_ref(self.unique_id)}"
+        if not offline:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="appliance_offline",
+            translation_placeholders={"name": self.device_name},
+        )
+
+    @callback
+    def _async_recover_from_report(self, was_failing: bool) -> None:
+        """Fetch full state once after a report ends an offline period.
+
+        A push carries only the properties that changed. When the last GET
+        failed there is no baseline for the rest, so those entities would read
+        unknown until the next full fetch, and with push-only updates that
+        fetch would otherwise never come.
+        """
+        if not was_failing:
+            return
+        self._async_update_offline_issue(offline=False)
+        self.config_entry.async_create_background_task(
+            self.hass, self.async_request_refresh(), f"{self.name} recovery refresh"
+        )
 
     def refresh_status(self) -> None:
         """Refresh current status."""
@@ -118,6 +188,7 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def handle_update_status(self, status: dict[str, Any]) -> None:
         """Handle the status received from the mqtt connection."""
+        was_failing = not self.last_update_success
         cache = getattr(self.api.device.thinq_api, "states", None)
         if isinstance(cache, dict):
             cache[self.device_id] = merge_report(cache.get(self.device_id), status)
@@ -126,13 +197,16 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if data is not None:
             self.monitoring.observe(data, "report")
             self.async_set_updated_data(data)
+            self._async_recover_from_report(was_failing)
 
     def handle_notification_message(self, message: str | None) -> None:
         """Handle the status received from the mqtt connection."""
+        was_failing = not self.last_update_success
         self.monitoring.notification(message)
         data = self.api.update_notification(message)
         if data is not None:
             self.async_set_updated_data(data)
+            self._async_recover_from_report(was_failing)
 
 
 async def async_setup_device_coordinator(

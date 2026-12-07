@@ -22,7 +22,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import CONF_CONNECT_CLIENT_ID, DOMAIN, MQTT_SUBSCRIPTION_INTERVAL
-from .api import AUTH_ERROR_CODES, ThinQGuardedApi
+from .api import AUTH_ERROR_CODES, ThinQGuardedApi, auth_failure_key
 from .coordinator import DeviceDataUpdateCoordinator, async_setup_device_coordinator
 from .mqtt import ThinQMQTT
 from .device_inventory import parse_device_inventory
@@ -103,7 +103,10 @@ async def async_setup_coordinators(
         bridge_list = await async_get_ha_bridge_list(thinq_api)
     except ThinQAPIException as exc:
         if exc.code in AUTH_ERROR_CODES:
-            raise ConfigEntryAuthFailed("LG ThinQ credentials rejected") from exc
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key=auth_failure_key(exc.code),
+            ) from exc
         raise ConfigEntryNotReady(exc.message) from exc
     except (ClientError, TimeoutError, ValueError) as exc:
         raise ConfigEntryNotReady(
@@ -164,7 +167,10 @@ async def async_setup_mqtt(
     except (AttributeError, ThinQAPIException, TypeError, ValueError, OSError) as exc:
         await mqtt_client.async_disconnect()
         if isinstance(exc, ThinQAPIException) and exc.code in AUTH_ERROR_CODES:
-            raise ConfigEntryAuthFailed("LG ThinQ credentials rejected") from exc
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key=auth_failure_key(exc.code),
+            ) from exc
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="failed_to_connect_mqtt",
