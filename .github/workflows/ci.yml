@@ -88,3 +88,6 @@ jobs:
 
       - name: Validate that entity_id changes apply in place
         run: python tests/ha_entity_lifecycle_check.py
+
+      - name: Validate which status fetch failures mean LG is unreachable
+        run: python tests/ha_coordinator_check.py

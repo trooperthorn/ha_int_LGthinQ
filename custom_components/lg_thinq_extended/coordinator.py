@@ -5,12 +5,18 @@ from datetime import time
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+from aiohttp import ClientConnectionError, ClientSSLError
+
 from .client import ThinQAPIException
-from .client.integration import HABridge
+from .client.integration import HABridge, NotConnectedDeviceError
 
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 if TYPE_CHECKING:
     from . import ThinqConfigEntry
@@ -22,6 +28,22 @@ from .insights import Insights
 from .insight_helpers import merge_report
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _transport_failure(err: ClientConnectionError | TimeoutError) -> UpdateFailed:
+    """Classify a transport error from a status fetch.
+
+    No answer (no connection, a dropped connection, a timeout) means the LG
+    API is unreachable. A TLS failure at the handshake, certificate
+    verification included, means the host answered and could not be trusted,
+    so it stays an error. Only the error and its direct cause are checked.
+    The message names the error type only: aiohttp timeout messages carry the
+    request URL, which contains the device ID.
+    """
+    name = type(err).__name__
+    if isinstance(err, ClientSSLError) or isinstance(err.__cause__, ClientSSLError):
+        return UpdateFailed(f"TLS failure talking to the LG ThinQ API ({name})")
+    return UpdateFailedUnreachable(f"Cannot reach the LG ThinQ API ({name})")
 
 
 class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -109,8 +131,13 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.monitoring.observe(data, "fetch")
             self.insights.observe(getattr(self.api.device.thinq_api, "states", {}).get(self.device_id))
             return data
+        except NotConnectedDeviceError as e:
+            # LG answered that the appliance itself is offline (1222).
+            raise UpdateFailedUnreachable(e) from e
         except ThinQAPIException as e:
             raise UpdateFailed(e) from e
+        except (ClientConnectionError, TimeoutError) as e:
+            raise _transport_failure(e) from e
 
     def refresh_status(self) -> None:
         """Refresh current status."""
