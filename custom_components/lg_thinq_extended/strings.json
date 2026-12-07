@@ -1212,6 +1212,10 @@
     }
   },
   "issues": {
+    "pat_scope_missing": {
+      "title": "LG ThinQ token lacks permission for {areas}",
+      "description": "LG rejected requests for {areas} with error 1309 (NOT_ALLOWED_API_AGAIN): the Personal Access Token was created without that feature, so those entities and actions keep failing.\n\nCreate a new token at [{pat_url}]({pat_url}) with the same LG account and every feature selected. Then enter it through Reconfigure on the integration entry, or remove the integration and add it again.\n\nThis issue clears itself when a request in each listed area succeeds."
+    },
     "deprecated_fan_speed_number": {
       "fix_flow": {
         "step": {

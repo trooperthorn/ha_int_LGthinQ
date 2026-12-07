@@ -27,6 +27,7 @@ from .coordinator import DeviceDataUpdateCoordinator, async_setup_device_coordin
 from .mqtt import ThinQMQTT
 from .device_inventory import parse_device_inventory
 from .services import register_services
+from .scope_issue import async_update_scope_issue, async_watch_scopes
 
 
 @dataclass(kw_only=True)
@@ -70,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> boo
         country_code=country_code,
         client_id=client_id,
     )
+    async_watch_scopes(hass, entry.entry_id, thinq_api)
 
     # Setup coordinators and register devices.
     await async_setup_coordinators(hass, entry, thinq_api)
@@ -203,6 +205,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> bo
         await entry.runtime_data.mqtt_client.async_disconnect()
 
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    # The next setup builds a new client; denied areas are rediscovered by use.
+    async_update_scope_issue(hass, entry.entry_id, [])
     if unloaded:
         for coordinator in entry.runtime_data.coordinators.values():
             await coordinator.monitoring.close()
