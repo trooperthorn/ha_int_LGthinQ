@@ -89,9 +89,10 @@ class Monitoring:
     @callback
     def tick(self, now):
         self.coordinator.insights.tick(dt_util.as_local(now))
-        self.history.advance(dt_util.as_local(now))
+        if self.history.advance(dt_util.as_local(now)):
+            self.save_later()
+        # Entities skip the write when their value and attributes are unchanged.
         self.notify()
-        self.save_later()
 
     async def close(self):
         await self.coordinator.insights.close()
@@ -118,8 +119,8 @@ def definitions(coordinator):
     def raw(key):
         item = coordinator.data.get(key)
         return item.value if item else None
-    def flat():
-        return {k: v.value for k, v in coordinator.data.items()}
+    def remain(prefix, kind):
+        return minutes({prefix+kind+part: raw(prefix+kind+part) for part in ("_hour", "_minute", "_second")}, prefix, kind)
     def stored(key):
         return history.values.get(key)
     def daily(key, days=1):
@@ -157,10 +158,10 @@ def definitions(coordinator):
                 continue
             if prefix+"remain_hour" in coordinator.data:
                 sensors.append(Metric(prefix+"remaining_minutes", location+" remaining minutes",
-                    lambda p=prefix, k=key: minutes(flat(), p, "remain") if raw(k) in ACTIVE | OVEN_ACTIVE | {"pause"} else None, "min", "duration"))
+                    lambda p=prefix, k=key: remain(p, "remain") if raw(k) in ACTIVE | OVEN_ACTIVE | {"pause"} else None, "min", "duration"))
             if is_laundry:
                 sensors.append(Metric(prefix+"progress", location+" estimated progress",
-                    lambda p=prefix, k=key: progress(raw(k), minutes(flat(), p, "remain"), minutes(flat(), p, "total")), "%"))
+                    lambda p=prefix, k=key: progress(raw(k), remain(p, "remain"), remain(p, "total")), "%"))
                 stages = {"running": ACTIVE, "paused": {"pause"}, "drying": {"drying"}}
                 for stage, active in stages.items():
                     binaries.append(Metric(prefix+stage, location+" "+stage,
@@ -226,8 +227,13 @@ def definitions(coordinator):
     return sensors + extra_sensors, binaries + extra_binaries
 
 
+_BASE_ATTRS = {"source": "LG reports and local observations", "coverage": "observed intervals only"}
+_UNSET = object()
+
+
 class MonitoringEntity(CoordinatorEntity):
     _attr_has_entity_name = True
+    _last_written = _UNSET
 
     def __init__(self, coordinator, metric):
         super().__init__(coordinator)
@@ -240,7 +246,26 @@ class MonitoringEntity(CoordinatorEntity):
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        self.async_on_remove(self.coordinator.monitoring.listen(self._handle_coordinator_update))
+        self.async_on_remove(self.coordinator.monitoring.listen(self._handle_monitoring_update))
+
+    def _current(self):
+        return (self.available, self.metric.read(), self.extra_state_attributes)
+
+    @callback
+    def _handle_monitoring_update(self):
+        """Write only when something visible changed; the 30 s tick mostly changes nothing."""
+        if self.hass is None:
+            return
+        current = self._current()
+        # Insight attributes are mutated in place, so a stored copy cannot detect changes.
+        if current[2] is not _BASE_ATTRS or current != self._last_written:
+            self._last_written = current
+            self.async_write_ha_state()
+
+    @callback
+    def _handle_coordinator_update(self):
+        self._last_written = self._current()
+        super()._handle_coordinator_update()
 
     @property
     def available(self):
@@ -248,7 +273,10 @@ class MonitoringEntity(CoordinatorEntity):
 
     @property
     def extra_state_attributes(self):
-        attrs = {"source": "LG reports and local observations", "coverage": "observed intervals only"}
+        key = self.metric.key
+        if not (key.endswith("_history_status") or key == "command_status"):
+            return _BASE_ATTRS
+        attrs = dict(_BASE_ATTRS)
         if self.metric.key.endswith("_history_status"):
             prop = self.metric.key.removesuffix("_history_status")
             attrs.update(self.coordinator.insights.history.get(prop, {}))

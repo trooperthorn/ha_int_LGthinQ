@@ -170,7 +170,7 @@ async def async_setup_mqtt(
             translation_key="failed_to_connect_mqtt",
             translation_placeholders={"error": str(exc)},
         ) from exc
-    except (ClientError, TimeoutError, ValueError) as exc:
+    except (ClientError, TimeoutError) as exc:
         await mqtt_client.async_disconnect()
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
