@@ -13,6 +13,7 @@ from cryptography.x509.oid import NameOID
 import paho.mqtt.client as mqtt
 
 CLIENT_BODY = {"type": "MQTT", "service-code": "SVC202", "device-type": "607", "allowExist": True}
+CONNECT_TIMEOUT = 30
 
 
 def generate_credentials():
@@ -58,6 +59,8 @@ class ThinQMQTTClient:
         self._expires = None
         self._topics = []
         self._connection_callback = kwargs.get("on_connection_changed")
+        self._failure_callback = kwargs.get("on_connect_failures")
+        self._failed_connects = 0
 
     def __await__(self):
         async def ready():
@@ -94,9 +97,27 @@ class ThinQMQTTClient:
         self._tls = await asyncio.to_thread(certificate_context, certificate, key)
         return True
 
-    def _on_connect(self, client, userdata, flags, reason_code, properties):
-        if reason_code.is_failure or self._closing:
+    def _note_connect_failure(self):
+        """Count consecutive failed connects (Paho thread) and report them to the loop."""
+        if self._closing:
             return
+        self._failed_connects += 1
+        if self._failure_callback:
+            self._loop.call_soon_threadsafe(self._failure_callback, self._failed_connects)
+
+    def _on_connect_fail(self, client, userdata):
+        # Paho calls this when opening the socket raises OSError: DNS, TCP or TLS.
+        # An expired or revoked client certificate fails here, in the handshake.
+        self._note_connect_failure()
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        if self._closing:
+            return
+        if reason_code.is_failure:
+            # The broker refused the session, for example an unauthorized certificate.
+            self._note_connect_failure()
+            return
+        self._failed_connects = 0
         self._connected = True
         if self._connection_callback:
             self._loop.call_soon_threadsafe(self._connection_callback, True)
@@ -118,24 +139,40 @@ class ThinQMQTTClient:
             self._callback(topic=message.topic, payload=message.payload,
                            dup=message.dup, qos=message.qos, retain=message.retain)
 
-    async def async_connect_mqtt(self):
+    async def async_connect_mqtt(self, *, keep_retrying=False):
+        """Connect and wait up to 30 s for the subscriptions.
+
+        Setup passes keep_retrying=False so a broker that never answers fails
+        setup cleanly. A certificate swap on a running entry passes True: if the
+        broker is slow to answer, Paho keeps reconnecting in its own thread and
+        subscribes when it gets through, instead of the entry being left with
+        no MQTT client at all until Home Assistant restarts.
+        """
         self._closing = False
         self._ready.clear()
+        self._failed_connects = 0
         self._client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                                    client_id=self._client_id, clean_session=False)
         self._client.tls_set_context(self._tls)
         self._client.reconnect_delay_set(min_delay=1, max_delay=120)
         self._client.on_connect = self._on_connect
+        self._client.on_connect_fail = self._on_connect_fail
         self._client.on_subscribe = self._on_subscribe
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
         self._client.connect_async(self._host, self._port, keepalive=60)
         self._client.loop_start()
         try:
-            await asyncio.wait_for(self._ready.wait(), timeout=30)
+            await asyncio.wait_for(self._ready.wait(), timeout=CONNECT_TIMEOUT)
+        except TimeoutError:
+            if keep_retrying:
+                return False
+            await self._stop_connection()
+            raise
         except BaseException:
             await self._stop_connection()
             raise
+        return True
 
     async def _stop_connection(self):
         self._closing = True
@@ -152,9 +189,17 @@ class ThinQMQTTClient:
 
     async def async_refresh_certificate(self):
         if self._expires and self._expires <= datetime.now(timezone.utc) + timedelta(days=1):
-            await self.async_prepare_mqtt()
-            await self._stop_connection()
-            await self.async_connect_mqtt()
+            await self.async_reissue_certificate()
+
+    async def async_reissue_certificate(self):
+        """Register again, obtain a new certificate, and reconnect with it.
+
+        The new certificate is requested before the running session is touched,
+        so a failed request leaves Paho retrying with the old one.
+        """
+        await self.async_prepare_mqtt()
+        await self._stop_connection()
+        return await self.async_connect_mqtt(keep_retrying=True)
 
     async def async_disconnect(self):
         await self._stop_connection()
