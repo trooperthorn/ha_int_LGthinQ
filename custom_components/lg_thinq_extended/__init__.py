@@ -27,6 +27,7 @@ from .coordinator import DeviceDataUpdateCoordinator, async_setup_device_coordin
 from .mqtt import ThinQMQTT
 from .device_inventory import parse_device_inventory
 from .services import register_services
+from .scope_issue import async_update_scope_issue, async_watch_scopes
 
 
 @dataclass(kw_only=True)
@@ -70,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> boo
         country_code=country_code,
         client_id=client_id,
     )
+    async_watch_scopes(hass, entry.entry_id, thinq_api)
 
     # Setup coordinators and register devices.
     await async_setup_coordinators(hass, entry, thinq_api)
@@ -127,11 +129,16 @@ async def async_setup_coordinators(
 
 async def async_cleanup_device_registry(hass, entry, thinq_api) -> None:
     """Remove only this entry's devices confirmed absent from LG inventory."""
-    try:
-        inventory = parse_device_inventory(await thinq_api.async_get_device_list())
-    except (ThinQAPIException, ClientError, TimeoutError, ValueError):
-        _LOGGER.debug("Deferring registry cleanup until LG inventory can be confirmed")
-        return
+    # Setup fetched GET /devices moments ago to build the bridges, and
+    # ThinQGuardedApi kept that snapshot only if it parsed as complete. Reuse it
+    # instead of asking LG for the same list twice on every start and reload.
+    inventory = getattr(thinq_api, "inventory", None)
+    if inventory is None:
+        try:
+            inventory = parse_device_inventory(await thinq_api.async_get_device_list())
+        except (ThinQAPIException, ClientError, TimeoutError, ValueError):
+            _LOGGER.debug("Deferring registry cleanup until LG inventory can be confirmed")
+            return
     if inventory is None:
         return
     registry = dr.async_get(hass)
@@ -198,6 +205,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ThinqConfigEntry) -> bo
         await entry.runtime_data.mqtt_client.async_disconnect()
 
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    # The next setup builds a new client; denied areas are rediscovered by use.
+    async_update_scope_issue(hass, entry.entry_id, [])
     if unloaded:
         for coordinator in entry.runtime_data.coordinators.values():
             await coordinator.monitoring.close()

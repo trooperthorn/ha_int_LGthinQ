@@ -65,6 +65,48 @@ class MQTTTests(unittest.IsolatedAsyncioTestCase):
         client.async_prepare_mqtt.assert_awaited_once()
         client.async_connect_mqtt.assert_awaited_once()
 
+    async def test_failed_connects_are_counted_until_one_succeeds(self):
+        counts=[]
+        client=ThinQMQTTClient(object(),'test',lambda **kw:None,on_connect_failures=counts.append)
+        client._topics=['one']
+        paho=FakePaho()
+        refused=type('Code',(),{'is_failure':True})()
+        accepted=type('Code',(),{'is_failure':False})()
+        client._on_connect_fail(paho,None)   # socket, DNS or TLS failure
+        client._on_connect(paho,None,None,refused,None)   # broker refused the session
+        await asyncio.sleep(0)
+        self.assertEqual(counts,[1,2])
+        client._on_connect(paho,None,None,accepted,None)
+        client._on_connect_fail(paho,None)
+        await asyncio.sleep(0)
+        self.assertEqual(counts,[1,2,1])
+
+    async def test_certificate_swap_keeps_paho_retrying_when_broker_is_slow(self):
+        api=type('API',(),{})()
+        api.async_get_route=AsyncMock(return_value={'mqttServer':'mqtts://broker.example:8883'})
+        client=await ThinQMQTTClient(api,'test',lambda **kw:None)
+        client._tls=object();client._topics=['one']
+        silent=FakePaho()
+        silent.loop_start=lambda:None   # the broker never answers
+        module='custom_components.lg_thinq_extended.client.mqtt_client'
+        with patch(module+'.mqtt.Client',return_value=silent),patch(module+'.CONNECT_TIMEOUT',0.01):
+            self.assertFalse(await client.async_connect_mqtt(keep_retrying=True))
+            self.assertFalse(hasattr(silent,'stopped'))
+            # Setup still fails cleanly instead of leaving a thread behind.
+            with self.assertRaises(TimeoutError):
+                await client.async_connect_mqtt()
+        self.assertTrue(silent.stopped)
+
+    async def test_reissue_keeps_old_session_when_new_certificate_fails(self):
+        client=ThinQMQTTClient(object(),'test',lambda **kw:None)
+        client.async_prepare_mqtt=AsyncMock(side_effect=ValueError('LG returned no MQTT certificate'))
+        client._stop_connection=AsyncMock()
+        client.async_connect_mqtt=AsyncMock()
+        with self.assertRaises(ValueError):
+            await client.async_reissue_certificate()
+        client._stop_connection.assert_not_awaited()
+        client.async_connect_mqtt.assert_not_awaited()
+
     async def test_malformed_certificate_cleanup(self):
         api=type('API',(),{})()
         api.async_post_client_register=AsyncMock()
