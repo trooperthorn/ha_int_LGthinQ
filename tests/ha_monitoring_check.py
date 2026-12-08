@@ -12,6 +12,8 @@ from custom_components.lg_thinq_extended.client.integration.homeassistant.api im
 from custom_components.lg_thinq_extended.coordinator import DeviceDataUpdateCoordinator
 from custom_components.lg_thinq_extended.monitoring import definitions, energy_definitions, MonitoringSensor, MonitoringBinarySensor
 from custom_components.lg_thinq_extended.sensor import ThinQEnergySensorEntity, ENERGY_USAGE_SENSORS
+from custom_components.lg_thinq_extended.energy_usage import EnergyUsageFetcher
+from homeassistant.util import dt as dt_util
 from custom_components.lg_thinq_extended.client import ThinQAPIException
 
 async def main():
@@ -44,18 +46,19 @@ async def main():
             coordinator.async_update_listeners = MagicMock()
             coordinator.monitoring.tick(__import__('homeassistant.util.dt', fromlist=['now']).now())
             coordinator.async_update_listeners.assert_not_called()
-            bridge.async_get_energy_usage = AsyncMock(return_value=460.0)
-            energy = ThinQEnergySensorEntity(coordinator, ENERGY_USAGE_SENSORS[0], 'energyUsage', 'today')
+            today = dt_util.now().strftime('%Y%m%d')
+            api.async_get_device_energy_usage = AsyncMock(return_value={'result': {
+                'property': ['energyUsage'], 'dataList': [{'usedDate': today, 'useAmount': 460}]}})
+            fetcher = EnergyUsageFetcher(coordinator, 'energyUsage')
+            energy = ThinQEnergySensorEntity(coordinator, ENERGY_USAGE_SENSORS[0], 'energyUsage', 'today', fetcher)
             energy.hass = hass
-            await energy._async_update_and_schedule()
+            await fetcher.async_request('today')
             assert energy.available and energy.native_value == 460
-            energy._stop_update()
-            bridge.async_get_energy_usage.side_effect = ThinQAPIException('1212', 'Not owned', {})
-            await energy._async_update_and_schedule()
+            api.async_get_device_energy_usage.side_effect = ThinQAPIException('1212', 'Not owned', {})
+            await fetcher.async_request('today')
             assert not energy.available
             assert energy.extra_state_attributes['last_good_value'] == 460
             assert energy.extra_state_attributes['error'] == '1212'
-            energy._stop_update()
             await coordinator.monitoring.close()
             print(fixture['type'], 'monitoring entities:', len(entities), 'OK')
         await hass.async_stop()

@@ -8,6 +8,16 @@ This is a **development build**, not a release. The copied integration has been 
 
 This remains a development build. Running both integrations against the same account may create duplicate devices and API traffic. The custom domain also means entities and automations from built-in `lg_thinq` will not migrate automatically. See [migration guidance](MIGRATION.md) and the [observed model support matrix](MODEL_SUPPORT.md).
 
+<!-- ha-marketplace:exclude-start -->
+## Installation
+
+This integration needs Home Assistant 2026.12.0 or later. Install it from the Marketplace, which is built into Home Assistant since 2026.11 and replaces HACS:
+
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=trooperthorn&repository=ha_int_LGthinQ&category=integration)
+
+The badge opens this repository in the Marketplace of your own Home Assistant. If the Marketplace does not know the repository yet, it offers to add it as a custom repository first, which needs a GitHub connection. Then install LG ThinQ Extended and add it under **Settings > Devices & services**. An integration with a config flow loads on its first install without a restart.
+<!-- ha-marketplace:exclude-end -->
+
 ## Goals
 
 - Expose all *documented, model-advertised* ThinQ Connect data and controls that are useful for the priority devices.

@@ -5,9 +5,10 @@ from datetime import time
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from aiohttp import ClientError
-from .client import DeviceType, ThinQAPIErrorCodes, ThinQAPIException
-from .client.integration import HABridge
+from aiohttp import ClientConnectionError, ClientSSLError
+
+from .client import DeviceType, ThinQAPIException
+from .client.integration import HABridge, NotConnectedDeviceError
 
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import Event, HomeAssistant, callback
@@ -40,6 +41,22 @@ ALWAYS_ONLINE_DEVICE_TYPES = frozenset({
     DeviceType.KIMCHI_REFRIGERATOR,
     DeviceType.WINE_CELLAR,
 })
+
+
+def _transport_failure(err: ClientConnectionError | TimeoutError) -> UpdateFailed:
+    """Classify a transport error from a status fetch.
+
+    No answer (no connection, a dropped connection, a timeout) means the LG
+    API is unreachable. A TLS failure at the handshake, certificate
+    verification included, means the host answered and could not be trusted,
+    so it stays an error. Only the error and its direct cause are checked.
+    The message names the error type only: aiohttp timeout messages carry the
+    request URL, which contains the device ID.
+    """
+    name = type(err).__name__
+    if isinstance(err, ClientSSLError) or isinstance(err.__cause__, ClientSSLError):
+        return UpdateFailed(f"TLS failure talking to the LG ThinQ API ({name})")
+    return UpdateFailedUnreachable(f"Cannot reach the LG ThinQ API ({name})")
 
 
 class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -124,23 +141,21 @@ class DeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Request to the server to update the status from full response data."""
         try:
             data = await self.api.fetch_data()
+        except NotConnectedDeviceError as e:
+            # LG answered that the appliance itself is offline (1222). The
+            # coordinator logs this once at info level; the repair issue is what
+            # surfaces it for appliances that should never be offline.
+            self._async_update_offline_issue(offline=True)
+            raise UpdateFailedUnreachable(e) from e
         except ThinQAPIException as e:
             if e.code in AUTH_ERROR_CODES:
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
                     translation_key=auth_failure_key(e.code),
                 ) from e
-            if e.code == ThinQAPIErrorCodes.NOT_CONNECTED_DEVICE:
-                # LG's cloud has no session with the appliance. The coordinator
-                # logs this once at info level; the repair issue below is what
-                # surfaces it for appliances that should never be offline.
-                self._async_update_offline_issue(offline=True)
-                raise UpdateFailedUnreachable(e) from e
             raise UpdateFailed(e) from e
-        except (ClientError, TimeoutError) as e:
-            raise UpdateFailedUnreachable(
-                f"LG ThinQ cloud unreachable: {type(e).__name__}"
-            ) from e
+        except (ClientConnectionError, TimeoutError) as e:
+            raise _transport_failure(e) from e
         self._async_update_offline_issue(offline=False)
         self.monitoring.observe(data, "fetch")
         self.insights.observe(getattr(self.api.device.thinq_api, "states", {}).get(self.device_id))

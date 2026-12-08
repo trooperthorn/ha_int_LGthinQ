@@ -1,0 +1,33 @@
+# HACS and hassfest validation, the checks the Marketplace catalog asks for.
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main, still its head on 2026-12-07
+        with:
+          category: integration
+          # No brand/icon.png yet and no topics on the repository; see
+          # docs/decisions.md. The catalog accepts no ignored checks.
+          ignore: brands topics
+
+  hassfest:
+    name: hassfest (manifest sanity)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0

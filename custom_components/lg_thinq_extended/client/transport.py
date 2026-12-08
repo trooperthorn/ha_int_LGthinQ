@@ -15,6 +15,11 @@ from aiohttp.hdrs import METH_GET, METH_POST, METH_DELETE
 from .const import API_KEY
 from .country import get_region_from_country
 
+# Pause after a rate limit that arrives without Retry-After. It doubles while
+# LG keeps answering 1306 right after each pause, up to the maximum.
+RATE_LIMIT_FIRST_COOLDOWN = 300
+RATE_LIMIT_MAX_COOLDOWN = 3600
+
 def _id(value: str) -> str:
     return quote(str(value), safe="")
 
@@ -112,6 +117,7 @@ class ThinQApi:
         self._client_id = client_id
         self._region_code = get_region_from_country(country_code)
         self._blocked_until = 0.0
+        self._rate_limit_strikes = 0
         self._auth_failed = False
 
     def __await__(self):
@@ -121,6 +127,26 @@ class ThinQApi:
 
     async def _async_fetch(self, method: str, url: str, **kwargs: Any) -> ClientResponse:
         return await self._session.request(method, url, **kwargs)
+
+    def _start_cooldown(self, retry_after: str | None) -> None:
+        """Refuse requests locally for a while after LG reports a rate limit.
+
+        LG publishes no numeric limits. A Retry-After header wins. Without one,
+        the pause starts at 5 minutes and doubles each time LG answers 1306 again
+        before any request succeeds, up to an hour. A user report says LG counts
+        calls per hour (thinq-connect/pythinqconnect issue 14, unverified); the
+        old fixed 60 s pause would spend another call against such a limit every
+        minute. Any successful response resets the escalation.
+        """
+        try:
+            cooldown = float(retry_after) if retry_after is not None else None
+        except ValueError:
+            cooldown = None
+        if cooldown is None:
+            cooldown = min(RATE_LIMIT_FIRST_COOLDOWN * 2 ** self._rate_limit_strikes,
+                           RATE_LIMIT_MAX_COOLDOWN)
+            self._rate_limit_strikes += 1
+        self._blocked_until = time.monotonic() + max(1, min(cooldown, 86400))
 
     async def async_request(self, method: str, endpoint: str, **kwargs: Any):
         if self._auth_failed:
@@ -158,11 +184,7 @@ class ThinQApi:
             if response.status == 401 and "code" not in error:
                 code = "1103"
             if response.status == 429 or code in {"1306", "1314"}:
-                try:
-                    cooldown = float(response.headers.get("Retry-After", "60"))
-                except ValueError:
-                    cooldown = 60
-                self._blocked_until = time.monotonic() + max(1, min(cooldown, 86400))
+                self._start_cooldown(response.headers.get("Retry-After"))
                 raise ThinQAPIException("1306", "LG request rate exceeded", {})
             if code in {"1103", "1218", "1302"}:
                 self._auth_failed = True
@@ -171,6 +193,7 @@ class ThinQApi:
                     code = "1221"
                 # Vendor messages can contain identifiers. Preserve code, not raw payload.
                 raise ThinQAPIException(code, error_code_mapping.get(code, f"LG HTTP {response.status}"), {})
+            self._rate_limit_strikes = 0
             if response.status == 204:
                 return None
             if "response" not in payload:

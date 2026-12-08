@@ -1,5 +1,5 @@
 """Integration aliases for the internal direct HTTP client."""
-from .client import ThinQApi, ThinQAPIErrorCodes
+from .client import ThinQApi, ThinQAPIErrorCodes, ThinQAPIException
 from .device_inventory import parse_device_inventory
 # Codes that only the account owner can clear. Each one starts a reauthentication
 # flow instead of a setup retry: a new token, or terms accepted in the LG ThinQ app,
@@ -26,6 +26,8 @@ class ThinQGuardedApi(ThinQApi):
         self.profiles = {}
         self.states = {}
         self.command_listeners = {}
+        self.denied_areas: set[str] = set()
+        self.on_scope_change = None
 
     async def async_get_device_list(self, *args, **kwargs):
         result = await super().async_get_device_list(*args, **kwargs)
@@ -62,3 +64,39 @@ class ThinQGuardedApi(ThinQApi):
         for listener in listeners:
             listener("accepted", payload, None)
         return result
+
+    @staticmethod
+    def api_area(endpoint: str) -> str:
+        """Name the API area of an endpoint, without its device ID."""
+        if endpoint.startswith("devices/energy/"):
+            return "energy"
+        if endpoint.endswith("/control"):
+            return "control"
+        if endpoint.startswith(("push", "event")):
+            return "subscription"
+        if endpoint.startswith(("client", "route")):
+            return "mqtt"
+        return "status"
+
+    async def async_request(self, method, endpoint, **kwargs):
+        # 1309 means the token lacks the feature this endpoint needs. Track it per
+        # area so a later success in that area, with a new token, clears it again.
+        area = self.api_area(endpoint)
+        try:
+            result = await super().async_request(method, endpoint, **kwargs)
+        except ThinQAPIException as exc:
+            if exc.code == ThinQAPIErrorCodes.NOT_ALLOWED_API_AGAIN:
+                self._scope_result(area, denied=True)
+            raise
+        self._scope_result(area, denied=False)
+        return result
+
+    def _scope_result(self, area: str, *, denied: bool) -> None:
+        if denied == (area in self.denied_areas):
+            return
+        if denied:
+            self.denied_areas.add(area)
+        else:
+            self.denied_areas.discard(area)
+        if self.on_scope_change is not None:
+            self.on_scope_change(sorted(self.denied_areas))

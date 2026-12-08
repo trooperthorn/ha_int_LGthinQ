@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
       - name: Install direct client test dependencies
         run: python -m pip install aiohttp==3.14.3 cryptography==48.0.1 paho-mqtt==2.1.0
       - name: Test and compile
@@ -26,15 +26,27 @@ jobs:
           from pathlib import Path
           root = Path('custom_components/lg_thinq_extended')
           manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
-          # A range, not a pin: core constrains paho-mqtt, so an exact pin that
-          # differs from core's makes setup fail with missing requirements.
           assert manifest['requirements'] == ['paho-mqtt>=2.1.0,<3']
           for path in root.rglob('*.py'):
               text = path.read_text(encoding='utf-8-sig')
               assert 'from thinqconnect' not in text and 'import thinqconnect' not in text
               assert 'from OpenSSL' not in text
-          json.loads((root / 'strings.json').read_text(encoding='utf-8'))
-          json.loads((root / 'translations/en.json').read_text(encoding='utf-8'))
+          # translations/en.json is strings.json with every [%key:...%] reference
+          # resolved, because Home Assistant loads only translations/ for a custom
+          # integration. Same keys; literal strings identical; no references left.
+          strings = json.loads((root / 'strings.json').read_text(encoding='utf-8'))
+          english = json.loads((root / 'translations' / 'en.json').read_text(encoding='utf-8'))
+          def leaves(node, path=()):
+              for key, value in node.items():
+                  if isinstance(value, dict):
+                      yield from leaves(value, path + (key,))
+                  else:
+                      yield path + (key,), value
+          source, resolved = dict(leaves(strings)), dict(leaves(english))
+          assert source.keys() == resolved.keys(), set(source) ^ set(resolved)
+          for key, value in source.items():
+              assert '[%key:' not in resolved[key], key
+              assert '[%key:' in value or resolved[key] == value, key
           json.loads((root / 'icons.json').read_text(encoding='utf-8'))
           PY
 
@@ -46,8 +58,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      # The harness pins homeassistant and paho-mqtt to the same release.
-      - run: python -m pip install pytest-homeassistant==2026.12.0
+      # Core passes package_constraints.txt to pip when it installs the manifest's
+      # requirements, so CI installs them the same way.
+      - name: Install Home Assistant and the manifest requirements under core's constraints
+        run: >-
+          python -m pip install homeassistant==2026.12.0 'paho-mqtt>=2.1.0,<3'
+          -c https://raw.githubusercontent.com/home-assistant/core/2026.12.0/homeassistant/package_constraints.txt
+      # Fails unless the installed core is the pinned one and Python is at least
+      # 3.14.2, the floor core 2026.12 requires.
+      - name: Verify the Home Assistant and Python versions
+        run: python -c "from importlib.metadata import version as v; import sys; sys.exit(v('homeassistant') != '2026.12.0' or sys.version_info < (3, 14, 2))"
       - name: Import every integration platform against Home Assistant
         run: |
           python - <<'PY'
@@ -66,8 +86,21 @@ jobs:
       - name: Validate scheduled monitoring and MQTT location reports
         run: python tests/ha_runtime_check.py
 
+      - name: Validate that entity_id changes apply in place
+        run: python tests/ha_entity_lifecycle_check.py
+
+      - name: Validate which status fetch failures mean LG is unreachable
+        run: python tests/ha_coordinator_check.py
+
       - name: Check translations/en.json matches strings.json
         run: python tools/build_translations.py --check
 
-      - name: Config flows and offline handling on the Home Assistant harness
+      # The harness is released with core under the same version and pins
+      # homeassistant to it, so installing it keeps the verified core in place.
+      - name: Install the Home Assistant test harness
+        run: >-
+          python -m pip install pytest-homeassistant==2026.12.0
+          -c https://raw.githubusercontent.com/home-assistant/core/2026.12.0/homeassistant/package_constraints.txt
+
+      - name: Tests on the Home Assistant harness (flows, offline, energy, MQTT, inventory, scope)
         run: python -m pytest
