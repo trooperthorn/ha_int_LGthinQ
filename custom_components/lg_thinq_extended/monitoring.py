@@ -5,6 +5,7 @@ from datetime import timedelta
 from homeassistant.core import callback
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
 from homeassistant.components.binary_sensor import BinarySensorEntity, BinarySensorDeviceClass
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -240,7 +241,7 @@ class MonitoringEntity(CoordinatorEntity):
         self.metric = metric
         self._attr_name = metric.name
         self._attr_unique_id = coordinator.unique_id + "_monitor_" + metric.key
-        self._attr_device_info = {"identifiers": {(DOMAIN, coordinator.unique_id)}}
+        self._attr_device_info = dr.DeviceInfo(identifiers={(DOMAIN, coordinator.unique_id)})
         if metric.diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
 

@@ -47,3 +47,12 @@ The script does **not** validate a control payload against every LG profile rule
 
 `tools/diagnostics` is ignored by Git. Before sharing, inspect every JSON file for account names, network data, precise location, or anything you consider private. Send only the redacted files needed to explain a specific API behavior; keep the PAT private.
 
+## Translations
+
+Home Assistant reads `custom_components/lg_thinq_extended/translations/en.json` at runtime and never reads `strings.json`. Edit `strings.json`, then regenerate `en.json` so its `[%key:...%]` references are replaced with Home Assistant's text:
+
+```powershell
+python tools/build_translations.py --core ..\ha-core-reference\homeassistant
+```
+
+Without `--core` the script reads the strings shipped in the installed `homeassistant` package, which is what CI does with `--check`. `tests/test_translations.py` fails if the two files drift apart.

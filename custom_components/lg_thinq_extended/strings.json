@@ -1,16 +1,18 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "wrong_account": "The token reaches none of the appliances already set up in this entry, so it probably belongs to a different LG account. Add that account as a new entry instead."
     },
     "error": {
       "exceeded_api_calls": "The number of API calls has been exceeded.",
       "exceeded_user_api_calls": "The number of User API calls has been exceeded.",
       "invalid_token": "The token is not valid.",
-      "not_acceptable_terms": "The service terms are not accepted.",
+      "not_acceptable_terms": "LG requires updated terms of service. Accept them in the LG ThinQ app, then try again.",
       "not_allowed_api_again": "The user does NOT have permission on the API call.",
       "not_supported_country": "The country is not supported.",
-      "token_unauthorized": "The token is invalid or unauthorized."
+      "token_unauthorized": "The token is invalid or unauthorized.",
+      "cannot_connect": "Failed to reach the LG ThinQ cloud. Check the network connection and try again."
     },
     "step": {
       "user": {
@@ -20,6 +22,27 @@
         },
         "description": "Please enter a ThinQ [PAT(Personal Access Token)]({pat_url}) created with your LG ThinQ account.",
         "title": "Connect to ThinQ"
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate LG ThinQ",
+        "description": "LG rejected the saved token or requires updated terms of service. If the LG ThinQ app shows new terms, accept them there first. Then submit this form empty to retry the saved token, or enter a new [Personal Access Token]({pat_url}) created with the same LG account.",
+        "data": {
+          "access_token": "Personal Access Token"
+        },
+        "data_description": {
+          "access_token": "Leave empty to retry the saved token."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure LG ThinQ",
+        "description": "Change the token or country used for this LG account. Appliances, entities and their history are kept. Create a new [Personal Access Token]({pat_url}) with the same LG account if the old one was revoked or LG published new terms.",
+        "data": {
+          "access_token": "Personal Access Token",
+          "country": "[%key:common::config_flow::data::country%]"
+        },
+        "data_description": {
+          "access_token": "Leave empty to keep the saved token."
+        }
       }
     }
   },
@@ -1209,6 +1232,12 @@
     },
     "failed_to_connect_mqtt": {
       "message": "Failed to connect MQTT: {error}"
+    },
+    "auth_failed": {
+      "message": "LG ThinQ rejected the access token. Reauthenticate the integration with a new Personal Access Token."
+    },
+    "terms_not_accepted": {
+      "message": "LG ThinQ requires updated terms of service. Accept them in the LG ThinQ app, then reauthenticate the integration."
     }
   },
   "issues": {
@@ -1237,7 +1266,10 @@
         }
       },
       "title": "[%key:component::lg_thinq_extended::issues::deprecated_fan_speed_number::fix_flow::step::confirm::title%]"
+    },
+    "appliance_offline": {
+      "title": "{name} is offline from LG ThinQ",
+      "description": "LG's cloud reports that {name} is not connected (error 1222), so its entities are unavailable. This kind of appliance normally stays online, so first check in the LG ThinQ app that it is powered and on Wi-Fi.\n\nIf several LG appliances dropped at the same time, check DNS filtering on the network the appliances use. Host lists that block LG names under lgthinq.com, for example aic-common.lgthinq.com, can cut appliances off from LG's cloud.\n\nThis issue clears itself when the appliance reports again."
     }
   }
 }
-
