@@ -1304,7 +1304,7 @@
           "type": "string"
         },
         "description": "PAT token received via https://connect-pat.lgthinq.com\n",
-        "example": "Bearer 4d76546d61f01baf31c1sd8f6b4e38b110ba0a34f825b8c5d54c"
+        "example": "Bearer XXX"
       },
       "x-message-id": {
         "name": "x-message-id",

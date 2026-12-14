@@ -13,7 +13,7 @@ Version 0.2.0 removes the external `thinqconnect` requirement and all runtime im
 
 ## LG OpenAPI findings
 
-The owner's supplied export is stored as `docs/lg-openapi.json`; its SHA-256 is `49623c37d068eb42b4a0e6345a98213e6897f777f7c27e638367b99c0c0e0cab`. Its OpenAPI format is 3.1.0; its API version field is blank.
+The owner's supplied export is stored as `docs/lg-openapi.json`; its SHA-256 is `4f431c9e00c692abd7bf4f058ffa980cbe7efbbb297dbbd47b756cb7c0088884` (after the Authorization example token was replaced with a placeholder). Its OpenAPI format is 3.1.0; its API version field is blank.
 
 Event subscriptions explicitly allow 1–24 hours. Requests now use 24 hours and renew every 12 hours, replacing the SDK's 4464-hour request and daily renewal. The export has inconsistent client-body nesting and places energy query parameters inside a path string. The existing accepted top-level client payload shape is retained, and energy query values are encoded through aiohttp parameters. The existing `property` energy selector remains for compatibility although the export omits its declaration.
 
